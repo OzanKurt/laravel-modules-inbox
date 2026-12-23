@@ -56,7 +56,17 @@
     },
     "config": {
         "sort-packages": true,
-        "allow-plugins": { "pestphp/pest-plugin": true }
+        "allow-plugins": { "pestphp/pest-plugin": true },
+        "policy": {
+            "advisories": {
+                "ignore-id": {
+                    "PKSA-fzw3-cjhk-3239": {
+                        "on-audit": false,
+                        "reason": "openspout is pulled in only by Filament, a dev dependency used for the resource tests; this package never loads it."
+                    }
+                }
+            }
+        }
     },
     "minimum-stability": "stable",
     "prefer-stable": true
