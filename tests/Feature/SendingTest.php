@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Event;
+use Kurt\Modules\Inbox\Contracts\MessagingPolicy;
+use Kurt\Modules\Inbox\Enums\EntryRole;
+use Kurt\Modules\Inbox\Enums\Folder;
+use Kurt\Modules\Inbox\Enums\RecipientType;
+use Kurt\Modules\Inbox\Events\DraftSaved;
+use Kurt\Modules\Inbox\Events\MessageSent;
+use Kurt\Modules\Inbox\Events\NewInboxMessage;
+use Kurt\Modules\Inbox\Exceptions\InvalidRecipients;
+use Kurt\Modules\Inbox\Exceptions\NoRecipients;
+use Kurt\Modules\Inbox\Exceptions\RecipientNotAllowed;
+use Kurt\Modules\Inbox\Facades\Inbox;
+use Kurt\Modules\Inbox\Models\Entry;
+use Kurt\Modules\Inbox\Models\Message;
+
+it('sends a message and creates a sent entry and one inbox entry per recipient', function () {
+    Event::fake([MessageSent::class, NewInboxMessage::class, DraftSaved::class]);
+    [$alice, $bob, $carol, $dave] = [$this->user('Alice'), $this->user('Bob'), $this->user('Carol'), $this->user('Dave')];
+
+    $message = Inbox::send($alice, [
+        'to' => [$bob->id],
+        'cc' => [$carol->id],
+        'bcc' => [$dave->id],
+        'subject' => 'Quarterly report',
+        'body' => '<p>Hello <strong>team</strong></p>',
+    ]);
+
+    expect($message->isDraft())->toBeFalse()
+        ->and($message->subject)->toBe('Quarterly report')
+        ->and($message->preview)->toBe('Hello team')
+        ->and($message->recipients()->count())->toBe(3);
+
+    $sent = Entry::query()->where('user_id', $alice->id)->sole();
+    expect($sent->folder)->toBe(Folder::Sent)
+        ->and($sent->role)->toBe(EntryRole::Sender)
+        ->and($sent->isUnread())->toBeFalse();
+
+    foreach ([$bob, $carol, $dave] as $recipient) {
+        $entry = Entry::query()->where('user_id', $recipient->id)->sole();
+        expect($entry->folder)->toBe(Folder::Inbox)->and($entry->isUnread())->toBeTrue();
+    }
+
+    Event::assertDispatched(MessageSent::class);
+    Event::assertDispatchedTimes(NewInboxMessage::class, 3);
+});
+
+it('deduplicates addressees with to over cc over bcc', function () {
+    [$alice, $bob] = [$this->user('Alice'), $this->user('Bob')];
+
+    $message = Inbox::send($alice, ['to' => [$bob->id], 'bcc' => [$bob->id], 'subject' => 's', 'body' => 'b']);
+
+    expect($message->recipients()->sole()->type)->toBe(RecipientType::To);
+});
+
+it('rejects a message without recipients', function () {
+    Inbox::send($this->user(), ['subject' => 's', 'body' => 'b']);
+})->throws(NoRecipients::class);
+
+it('rejects unknown recipients', function () {
+    Inbox::send($this->user(), ['to' => [999], 'subject' => 's', 'body' => 'b']);
+})->throws(InvalidRecipients::class);
+
+it('rejects too many recipients', function () {
+    config(['inbox.sending.max_recipients' => 1]);
+    Inbox::send($this->user(), ['to' => [$this->user()->id, $this->user()->id], 'subject' => 's', 'body' => 'b']);
+})->throws(InvalidRecipients::class);
+
+it('asks the messaging policy before delivering', function () {
+    app()->bind(MessagingPolicy::class, fn () => new class implements MessagingPolicy
+    {
+        public function canMessage(Model $from, Model $to): bool
+        {
+            return $to->getAttribute('name') !== 'Other tenant';
+        }
+    });
+
+    $alice = $this->user('Alice');
+
+    expect(fn () => Inbox::send($alice, ['to' => [$this->user('Other tenant')->id], 'subject' => 's', 'body' => 'b']))
+        ->toThrow(RecipientNotAllowed::class);
+
+    expect(Message::query()->sent()->count())->toBe(0);
+});
+
+it('lets a user write to themselves with separate sent and inbox copies', function () {
+    $alice = $this->user('Alice');
+
+    Inbox::send($alice, ['to' => [$alice->id], 'subject' => 'note', 'body' => 'b']);
+
+    expect(Entry::query()->where('user_id', $alice->id)->pluck('folder')->map->value->sort()->values()->all())
+        ->toBe(['inbox', 'sent']);
+});

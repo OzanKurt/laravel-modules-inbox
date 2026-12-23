@@ -1,0 +1,112 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kurt\Modules\Inbox\Providers;
+
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Auth\Access\Gate;
+use Kurt\Modules\Core\Modules\ModuleManifest;
+use Kurt\Modules\Core\Providers\PackageServiceProvider;
+use Kurt\Modules\Inbox\Console\Commands\PurgeTrashCommand;
+use Kurt\Modules\Inbox\Contracts\MessagingPolicy;
+use Kurt\Modules\Inbox\Contracts\SearchDriver;
+use Kurt\Modules\Inbox\Models\Draft;
+use Kurt\Modules\Inbox\Models\Entry;
+use Kurt\Modules\Inbox\Models\Label;
+use Kurt\Modules\Inbox\Models\Message;
+use Kurt\Modules\Inbox\Observers\EntryObserver;
+use Kurt\Modules\Inbox\Observers\MessageObserver;
+use Kurt\Modules\Inbox\Policies\AttachmentPolicy;
+use Kurt\Modules\Inbox\Policies\DraftPolicy;
+use Kurt\Modules\Inbox\Policies\EntryPolicy;
+use Kurt\Modules\Inbox\Policies\LabelPolicy;
+use Kurt\Modules\Inbox\Policies\MessagePolicy;
+use Kurt\Modules\Inbox\Support\AllowAllMessaging;
+use Kurt\Modules\Inbox\Support\DatabaseSearch;
+use Kurt\Modules\Inbox\Support\InboxManager;
+use Spatie\LaravelPackageTools\Package;
+
+final class InboxServiceProvider extends PackageServiceProvider
+{
+    protected function module(): string
+    {
+        return 'inbox';
+    }
+
+    public function configurePackage(Package $package): void
+    {
+        $package
+            ->name('laravel-modules-inbox')
+            ->hasConfigFile('inbox')
+            ->hasTranslations()
+            ->hasMigrations([
+                '2026_12_23_000001_create_inbox_conversations_table',
+                '2026_12_23_000002_create_inbox_messages_table',
+                '2026_12_23_000003_create_inbox_recipients_table',
+                '2026_12_23_000004_create_inbox_entries_table',
+                '2026_12_23_000005_create_inbox_labels_table',
+                '2026_12_23_000006_create_inbox_blocks_table',
+            ])
+            ->hasCommands([PurgeTrashCommand::class]);
+    }
+
+    protected function moduleManifest(): ModuleManifest
+    {
+        return ModuleManifest::make('inbox')
+            ->name('Inbox')
+            ->description('Internal email-style messaging: folders, drafts, threads, attachments, junk and blocks.');
+    }
+
+    public function packageRegistered(): void
+    {
+        $this->app->singleton(InboxManager::class);
+
+        $this->app->bind(MessagingPolicy::class, function ($app) {
+            $class = config('inbox.messaging_policy', AllowAllMessaging::class);
+
+            return $app->make(is_string($class) ? $class : AllowAllMessaging::class);
+        });
+
+        $this->app->bind(SearchDriver::class, function ($app) {
+            $class = config('inbox.search.driver', DatabaseSearch::class);
+
+            return $app->make(is_string($class) ? $class : DatabaseSearch::class);
+        });
+    }
+
+    public function packageBooted(): void
+    {
+        parent::packageBooted();
+
+        // Short `inbox::` namespace next to the package-tools one.
+        $this->loadTranslationsFrom(__DIR__.'/../../lang', 'inbox');
+
+        $this->registerModuleApi(__DIR__.'/../../routes/api.php');
+
+        Entry::observe(EntryObserver::class);
+        Message::observe(MessageObserver::class);
+
+        /** @var Gate $gate */
+        $gate = $this->app->make(Gate::class);
+        $gate->policy(Message::class, MessagePolicy::class);
+        $gate->policy(Draft::class, DraftPolicy::class);
+        $gate->policy(Entry::class, EntryPolicy::class);
+        $gate->policy(Label::class, LabelPolicy::class);
+        $gate->define('inbox.attachment.download', AttachmentPolicy::class.'@download');
+        $gate->define('inbox.attachment.upload', AttachmentPolicy::class.'@upload');
+        $gate->define('inbox.attachment.delete', AttachmentPolicy::class.'@delete');
+
+        if ((bool) config('inbox.broadcasting.enabled', false)) {
+            require __DIR__.'/../../routes/channels.php';
+        }
+
+        if ($this->app->runningInConsole() && (bool) config('inbox.trash.schedule', true)) {
+            $this->app->booted(function (): void {
+                /** @var Schedule $schedule */
+                $schedule = $this->app->make(Schedule::class);
+                $schedule->command('inbox:purge-trash')->daily();
+            });
+        }
+    }
+}
