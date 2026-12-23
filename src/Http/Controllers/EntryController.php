@@ -7,6 +7,7 @@ namespace Kurt\Modules\Inbox\Http\Controllers;
 use Illuminate\Http\JsonResponse;
 use Kurt\Modules\Core\Http\Controllers\ApiController;
 use Kurt\Modules\Inbox\Enums\Folder;
+use Kurt\Modules\Inbox\Http\Concerns\InteractsWithInboxUser;
 use Kurt\Modules\Inbox\Http\Requests\UpdateEntryRequest;
 use Kurt\Modules\Inbox\Http\Resources\EntryResource;
 use Kurt\Modules\Inbox\Models\Entry;
@@ -14,11 +15,13 @@ use Kurt\Modules\Inbox\Support\InboxManager;
 
 final class EntryController extends ApiController
 {
+    use InteractsWithInboxUser;
+
     public function __construct(private readonly InboxManager $inbox) {}
 
     public function show(Entry $entry): JsonResponse
     {
-        $this->authorize('view', $entry);
+        $this->authorizeOrNotFound('view', $entry);
 
         return $this->respond(EntryResource::make($this->load($entry))->full());
     }
@@ -26,7 +29,7 @@ final class EntryController extends ApiController
     /** Move, mark read/unread, star and relabel in one call. */
     public function update(UpdateEntryRequest $request, Entry $entry): JsonResponse
     {
-        $this->authorize('update', $entry);
+        $this->authorizeOrNotFound('update', $entry);
 
         $data = $request->validated();
 
@@ -54,7 +57,7 @@ final class EntryController extends ApiController
     /** Move to the trash (a draft entry is discarded). */
     public function destroy(Entry $entry): JsonResponse
     {
-        $this->authorize('delete', $entry);
+        $this->authorizeOrNotFound('delete', $entry);
         $this->inbox->trash($entry);
 
         return $this->respondNoContent();
@@ -62,7 +65,7 @@ final class EntryController extends ApiController
 
     public function restore(Entry $entry): JsonResponse
     {
-        $this->authorize('restore', $entry);
+        $this->authorizeOrNotFound('restore', $entry);
         $this->inbox->restore($entry);
 
         return $this->respond(EntryResource::make($this->load($entry))->full());
@@ -70,7 +73,7 @@ final class EntryController extends ApiController
 
     public function purge(Entry $entry): JsonResponse
     {
-        $this->authorize('purge', $entry);
+        $this->authorizeOrNotFound('purge', $entry);
         $this->inbox->purge($entry);
 
         return $this->respondNoContent();

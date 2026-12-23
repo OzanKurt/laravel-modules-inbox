@@ -30,8 +30,8 @@ final class MessageController extends ApiController
 
     public function reply(ReplyRequest $request, Entry $entry): JsonResponse
     {
-        $this->authorize('view', $entry);
-        $this->authorize('reply', $entry->message);
+        $this->authorizeOrNotFound('view', $entry);
+        $this->authorizeOrNotFound('reply', $entry->message);
 
         $message = $this->inbox->reply(
             $this->inboxUser($request),
@@ -45,8 +45,8 @@ final class MessageController extends ApiController
 
     public function forward(ForwardRequest $request, Entry $entry): JsonResponse
     {
-        $this->authorize('view', $entry);
-        $this->authorize('forward', $entry->message);
+        $this->authorizeOrNotFound('view', $entry);
+        $this->authorizeOrNotFound('forward', $entry->message);
 
         $message = $this->inbox->forward($this->inboxUser($request), $entry, $request->composition());
 

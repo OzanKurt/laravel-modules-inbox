@@ -32,8 +32,6 @@ class MessageResource extends JsonResource
         return [
             'id' => $message->id,
             'conversation_id' => $message->conversation_id,
-            'parent_id' => $message->parent_id,
-            'forwarded_from_id' => $message->forwarded_from_id,
             'subject' => $message->subject,
             'body' => $message->body,
             'body_format' => $message->body_format->value,

@@ -29,7 +29,7 @@ final class DraftController extends ApiController
 
     public function show(Draft $draft): JsonResponse
     {
-        $this->authorize('view', $draft);
+        $this->authorizeOrNotFound('view', $draft);
 
         return $this->respond(MessageResource::make($this->load($draft)));
     }
@@ -40,7 +40,7 @@ final class DraftController extends ApiController
      */
     public function update(DraftRequest $request, Draft $draft): JsonResponse
     {
-        $this->authorize('update', $draft);
+        $this->authorizeOrNotFound('update', $draft);
 
         $data = $request->composition();
         $recipients = $draft->recipients()->get();
@@ -62,7 +62,7 @@ final class DraftController extends ApiController
 
     public function destroy(Request $request, Draft $draft): JsonResponse
     {
-        $this->authorize('delete', $draft);
+        $this->authorizeOrNotFound('delete', $draft);
         $this->inbox->discardDraft($this->inboxUser($request), $draft);
 
         return $this->respondNoContent();
@@ -70,7 +70,7 @@ final class DraftController extends ApiController
 
     public function send(Request $request, Draft $draft): JsonResponse
     {
-        $this->authorize('send', $draft);
+        $this->authorizeOrNotFound('send', $draft);
         $message = $this->inbox->sendDraft($this->inboxUser($request), $draft);
 
         return $this->respond(MessageResource::make($message->load(['sender', 'recipients.user', 'media'])));

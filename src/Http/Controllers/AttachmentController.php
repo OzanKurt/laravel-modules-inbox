@@ -32,7 +32,7 @@ final class AttachmentController extends ApiController
 
     public function store(UploadAttachmentRequest $request, Draft $draft): JsonResponse
     {
-        Gate::authorize('inbox.attachment.upload', $draft);
+        $this->authorizeOrNotFound('inbox.attachment.upload', $draft);
 
         $file = $request->file('file');
         abort_unless($file instanceof UploadedFile, 422);
@@ -44,7 +44,7 @@ final class AttachmentController extends ApiController
 
     public function destroy(Request $request, Draft $draft, int $media): JsonResponse
     {
-        Gate::authorize('inbox.attachment.delete', $draft);
+        $this->authorizeOrNotFound('inbox.attachment.delete', $draft);
 
         $file = $this->store->find($media);
         abort_if($file === null || (string) $file->model_id !== (string) $draft->getKey(), 404);

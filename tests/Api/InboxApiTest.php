@@ -117,9 +117,9 @@ it('updates, trashes, restores and purges an entry it owns only', function () {
 
     expect($entry->fresh()->user_id)->toBe($this->bob->id);
 
-    $this->actingAs($this->carol)->getJson("/api/inbox/entries/{$entry->id}")->assertForbidden();
-    $this->actingAs($this->carol)->patchJson("/api/inbox/entries/{$entry->id}", ['read' => false])->assertForbidden();
-    $this->actingAs($this->carol)->deleteJson("/api/inbox/entries/{$entry->id}")->assertForbidden();
+    $this->actingAs($this->carol)->getJson("/api/inbox/entries/{$entry->id}")->assertNotFound();
+    $this->actingAs($this->carol)->patchJson("/api/inbox/entries/{$entry->id}", ['read' => false])->assertNotFound();
+    $this->actingAs($this->carol)->deleteJson("/api/inbox/entries/{$entry->id}")->assertNotFound();
 
     $this->actingAs($this->bob)->patchJson("/api/inbox/entries/{$entry->id}", ['folder' => 'drafts'])->assertUnprocessable();
 
@@ -127,7 +127,7 @@ it('updates, trashes, restores and purges an entry it owns only', function () {
     $this->actingAs($this->bob)->getJson('/api/inbox/folders/trash')->assertJsonCount(1, 'data')->assertJsonPath('data.0.folder', 'trash');
     $this->actingAs($this->bob)->postJson("/api/inbox/entries/{$entry->id}/restore")->assertOk()->assertJsonPath('data.folder', 'archive');
     $this->actingAs($this->bob)->deleteJson("/api/inbox/entries/{$entry->id}/purge")->assertNoContent();
-    $this->actingAs($this->bob)->getJson("/api/inbox/entries/{$entry->id}")->assertForbidden();
+    $this->actingAs($this->bob)->getJson("/api/inbox/entries/{$entry->id}")->assertNotFound();
 });
 
 it('shows a conversation only to participants', function () {
@@ -150,7 +150,7 @@ it('replies and forwards through the API with participant checks', function () {
     $this->actingAs($this->bob)->postJson("/api/inbox/entries/{$bobEntry->id}/forward", ['to' => [$this->carol->id], 'body' => 'fyi'])
         ->assertCreated()->assertJsonPath('data.subject', 'Fwd: Plan');
 
-    $this->actingAs($this->carol)->postJson("/api/inbox/entries/{$bobEntry->id}/reply", ['body' => 'x'])->assertForbidden();
+    $this->actingAs($this->carol)->postJson("/api/inbox/entries/{$bobEntry->id}/reply", ['body' => 'x'])->assertNotFound();
 });
 
 it('autosaves, edits and sends a draft only for its author', function () {
@@ -162,16 +162,16 @@ it('autosaves, edits and sends a draft only for its author', function () {
         ->assertOk()->assertJsonPath('data.subject', 'Draft')->assertJsonPath('data.body', '<p><strong>hi</strong></p>');
 
     $this->actingAs($this->alice)->getJson("/api/inbox/drafts/{$id}")->assertOk();
-    $this->actingAs($this->bob)->getJson("/api/inbox/drafts/{$id}")->assertForbidden();
-    $this->actingAs($this->bob)->patchJson("/api/inbox/drafts/{$id}", ['subject' => 'x'])->assertForbidden();
-    $this->actingAs($this->bob)->postJson("/api/inbox/drafts/{$id}/send")->assertForbidden();
+    $this->actingAs($this->bob)->getJson("/api/inbox/drafts/{$id}")->assertNotFound();
+    $this->actingAs($this->bob)->patchJson("/api/inbox/drafts/{$id}", ['subject' => 'x'])->assertNotFound();
+    $this->actingAs($this->bob)->postJson("/api/inbox/drafts/{$id}/send")->assertNotFound();
 
     $this->actingAs($this->alice)->postJson("/api/inbox/drafts/{$id}/send")->assertOk()->assertJsonPath('data.is_draft', false);
     // Sent: no longer a draft, so the draft routes no longer resolve it.
     $this->actingAs($this->alice)->patchJson("/api/inbox/drafts/{$id}", ['subject' => 'x'])->assertNotFound();
 
     $other = $this->actingAs($this->alice)->postJson('/api/inbox/drafts', ['subject' => 'x'])->json('data.id');
-    $this->actingAs($this->bob)->deleteJson("/api/inbox/drafts/{$other}")->assertForbidden();
+    $this->actingAs($this->bob)->deleteJson("/api/inbox/drafts/{$other}")->assertNotFound();
     $this->actingAs($this->alice)->deleteJson("/api/inbox/drafts/{$other}")->assertNoContent();
 });
 
@@ -180,7 +180,7 @@ it('uploads to a draft and downloads only with access, with range support', func
 
     $this->actingAs($this->bob)->postJson("/api/inbox/drafts/{$draftId}/attachments", [
         'file' => UploadedFile::fake()->createWithContent('n.txt', 'x'),
-    ])->assertForbidden();
+    ])->assertNotFound();
 
     $upload = $this->actingAs($this->alice)->postJson("/api/inbox/drafts/{$draftId}/attachments", [
         'file' => UploadedFile::fake()->createWithContent('notes.txt', 'hello world, inbox'),
@@ -215,7 +215,7 @@ it('removes an attachment from a draft', function () {
         'file' => UploadedFile::fake()->createWithContent('n.txt', 'plain text notes'),
     ])->assertCreated()->json('data.id');
 
-    $this->actingAs($this->bob)->deleteJson("/api/inbox/drafts/{$draftId}/attachments/{$mediaId}")->assertForbidden();
+    $this->actingAs($this->bob)->deleteJson("/api/inbox/drafts/{$draftId}/attachments/{$mediaId}")->assertNotFound();
     $this->actingAs($this->alice)->deleteJson("/api/inbox/drafts/{$draftId}/attachments/{$mediaId}")->assertNoContent();
     $this->actingAs($this->alice)->deleteJson("/api/inbox/drafts/{$draftId}/attachments/{$mediaId}")->assertNotFound();
 });
@@ -247,6 +247,18 @@ it('manages blocks and labels', function () {
     $this->actingAs($this->bob)->postJson('/api/inbox/labels', ['name' => 'Work'])->assertUnprocessable();
     $this->actingAs($this->alice)->postJson('/api/inbox/labels', ['name' => 'Work'])->assertCreated();
     $this->actingAs($this->bob)->getJson('/api/inbox/labels')->assertJsonCount(1, 'data');
-    $this->actingAs($this->alice)->deleteJson("/api/inbox/labels/{$label}")->assertForbidden();
+    $this->actingAs($this->alice)->deleteJson("/api/inbox/labels/{$label}")->assertNotFound();
     $this->actingAs($this->bob)->deleteJson("/api/inbox/labels/{$label}")->assertNoContent();
+});
+
+it('does not expose the ids of earlier messages a later recipient never held', function () {
+    $original = Inbox::send($this->alice, ['to' => [$this->bob->id], 'subject' => 'private', 'body' => 'b']);
+    $forward = Inbox::forward($this->bob, $original, ['to' => [$this->carol->id], 'body' => 'fyi']);
+    $reply = Inbox::reply($this->carol, $forward, ['body' => 'thanks']);
+
+    foreach ([$forward, $reply] as $message) {
+        $json = $this->actingAs($this->carol)->getJson('/api/inbox/entries/'.entryFor($this->carol, $message->id)->id)->assertOk()->json('data.message');
+
+        expect($json)->not->toHaveKey('parent_id')->not->toHaveKey('forwarded_from_id');
+    }
 });

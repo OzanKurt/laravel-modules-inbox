@@ -42,7 +42,7 @@ final class LabelController extends ApiController
 
     public function destroy(Label $label): JsonResponse
     {
-        $this->authorize('delete', $label);
+        $this->authorizeOrNotFound('delete', $label);
         $this->inbox->deleteLabel($label);
 
         return $this->respondNoContent();
