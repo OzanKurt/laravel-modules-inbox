@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Kurt\Modules\Inbox\Support;
 
+use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Grammar;
 use Kurt\Modules\Core\Contracts\UserResolver;
 use Kurt\Modules\Inbox\Contracts\SearchDriver;
 use Kurt\Modules\Inbox\Enums\RecipientType;
@@ -24,16 +26,14 @@ final class DatabaseSearch implements SearchDriver
      */
     public function apply(Builder $entries, string $term, int|string $viewerId): Builder
     {
-        // shortcut: % and _ in the term act as wildcards (no portable LIKE escape
-        // across SQLite/MySQL/Postgres); harmless because the query is already
-        // limited to the viewer's own entries.
-        $like = '%'.$term.'%';
+        // `ESCAPE '!'` works the same on SQLite, MySQL and Postgres.
+        $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $term).'%';
         $userIds = $this->matchingUserIds($like);
 
         return $entries->whereHas('message', function (Builder $message) use ($like, $userIds, $viewerId): void {
             $message->where(function (Builder $q) use ($like, $userIds, $viewerId): void {
-                $q->where('subject', 'like', $like)
-                    ->orWhere('body', 'like', $like);
+                $q->whereRaw("subject like ? escape '!'", [$like])
+                    ->orWhereRaw("body like ? escape '!'", [$like]);
 
                 if ($userIds === []) {
                     return;
@@ -57,7 +57,7 @@ final class DatabaseSearch implements SearchDriver
     private function matchingUserIds(string $like): array
     {
         $columns = array_values(array_filter(
-            (array) config('inbox.search.user_columns', ['name', 'email']),
+            (array) config('inbox.search.user_columns', ['name']),
             'is_string',
         ));
 
@@ -69,11 +69,25 @@ final class DatabaseSearch implements SearchDriver
         return $this->users->newQuery()
             ->where(function (Builder $q) use ($columns, $like): void {
                 foreach ($columns as $column) {
-                    $q->orWhere($column, 'like', $like);
+                    $q->whereRaw($this->escapedLike($column), [$like], 'or');
                 }
             })
             ->limit(500)
             ->pluck($this->users->primaryKey())
             ->all();
+    }
+
+    /** `<column> like ? escape '!'` with the configured column wrapped by the grammar. */
+    private function escapedLike(string $column): Expression
+    {
+        return new class($column) implements Expression
+        {
+            public function __construct(private readonly string $column) {}
+
+            public function getValue(Grammar $grammar): string
+            {
+                return $grammar->wrap($this->column)." like ? escape '!'";
+            }
+        };
     }
 }

@@ -138,8 +138,9 @@ return [
     */
     'search' => [
         'driver' => DatabaseSearch::class,
-        // User model columns matched when searching by participant.
-        'user_columns' => ['name', 'email'],
+        // User model columns matched when searching by participant. Adding
+        // `email` lets a user probe correspondents' addresses by prefix.
+        'user_columns' => ['name'],
         'scout_model' => null,
     ],
 
