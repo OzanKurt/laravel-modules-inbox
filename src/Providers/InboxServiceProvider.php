@@ -9,6 +9,7 @@ use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\DB;
 use Kurt\Modules\Core\Contracts\UserResolver;
 use Kurt\Modules\Core\Modules\ModuleManifest;
 use Kurt\Modules\Core\Providers\PackageServiceProvider;
@@ -139,11 +140,19 @@ final class InboxServiceProvider extends PackageServiceProvider
         }
 
         // A soft delete keeps the account restorable, so only a real delete cleans up.
-        $event = in_array(SoftDeletes::class, class_uses_recursive($class), true) ? 'forceDeleting' : 'deleting';
+        $event = in_array(SoftDeletes::class, class_uses_recursive($class), true) ? 'forceDeleted' : 'deleted';
 
+        // Only after the delete succeeded and committed: a vetoed or rolled-back
+        // delete keeps the user, so it must keep their mailbox and files too.
+        // The FK cascade has already dropped the user's entries and nulled their
+        // drafts' sender by then, so the orphan prune finds what is left.
         $this->app->make(Dispatcher::class)->listen(
             "eloquent.{$event}: {$class}",
-            fn (Model $user) => $this->app->make(InboxManager::class)->forgetUser($user),
+            fn (Model $user) => DB::afterCommit(function () use ($user): void {
+                $inbox = $this->app->make(InboxManager::class);
+                $inbox->forgetUser($user);
+                $inbox->pruneOrphans();
+            }),
         );
     }
 }

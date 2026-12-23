@@ -70,3 +70,19 @@ it('schedules the orphan prune next to the trash purge', function () {
 
     expect($commands)->toContain('inbox:prune-orphans')->toContain('inbox:purge-trash');
 });
+
+it('keeps all inbox data when the user delete is vetoed', function () {
+    $sent = Inbox::send($this->alice, ['to' => [$this->carol->id], 'subject' => 'alone', 'body' => 'b', 'attachments' => [($this->png)()]]);
+    Inbox::purge(Entry::query()->where('user_id', $this->carol->id)->firstOrFail());
+    Inbox::saveDraft($this->alice, ['to' => [$this->bob->id], 'subject' => 'draft', 'body' => 'b', 'attachments' => [($this->png)()]]);
+    $entries = Entry::withTrashed()->where('user_id', $this->alice->id)->count();
+
+    $this->alice::deleting(fn () => false);
+
+    expect($this->alice->delete())->toBeFalse()
+        ->and($this->alice->fresh())->not->toBeNull()
+        ->and(Message::withTrashed()->count())->toBe(2)
+        ->and(Media::query()->count())->toBe(2)
+        ->and(Entry::withTrashed()->where('user_id', $this->alice->id)->count())->toBe($entries)
+        ->and(Message::withTrashed()->whereKey($sent->id)->exists())->toBeTrue();
+});
