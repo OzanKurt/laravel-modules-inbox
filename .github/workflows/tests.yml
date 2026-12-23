@@ -1,0 +1,84 @@
+name: tests
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+jobs:
+    test:
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                php: ['8.4', '8.5']
+                laravel: ['13.*']
+                filament: ['3.*', '4.*', '5.*']
+                include:
+                    - laravel: 13.*
+                      testbench: 11.*
+
+        name: PHP ${{ matrix.php }} - Laravel ${{ matrix.laravel }} - Filament ${{ matrix.filament }}
+
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@v2
+              with:
+                  php-version: ${{ matrix.php }}
+                  extensions: dom, fileinfo, pdo_sqlite
+                  coverage: pcov
+                  tools: composer:v2
+
+            - name: Cache composer
+              uses: actions/cache@v4
+              with:
+                  path: ~/.composer/cache
+                  key: composer-${{ matrix.php }}-${{ matrix.laravel }}-${{ matrix.filament }}-${{ hashFiles('composer.json') }}
+
+            - name: Require Laravel ${{ matrix.laravel }} + Filament ${{ matrix.filament }}
+              run: |
+                  composer require --dev --no-update --no-interaction \
+                      "orchestra/testbench:${{ matrix.testbench }}" \
+                      "filament/filament:${{ matrix.filament }}"
+
+            - name: Install
+              run: composer update --prefer-stable --prefer-dist --no-interaction
+
+            - name: Pint
+              run: vendor/bin/pint --test
+
+            - name: PHPStan (Filament ${{ matrix.filament }})
+              run: |
+                  MAJOR=$(echo "${{ matrix.filament }}" | cut -d. -f1)
+                  vendor/bin/phpstan analyse -c "phpstan-filament-v${MAJOR}.neon" --memory-limit=2G
+
+            # Coverage is gated in the Filament 5 cell; phpunit.xml.dist leaves
+            # the V3/V4 resource sets out of the coverage source, so the other
+            # cells only run the suite.
+            - name: Pest (coverage gate)
+              if: matrix.filament == '5.*'
+              run: vendor/bin/pest --coverage --min=80
+
+            - name: Pest
+              if: matrix.filament != '5.*'
+              run: vendor/bin/pest
+
+    quality:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '8.4'
+                  tools: composer:v2
+            - run: composer validate --strict
+            - run: composer update --prefer-stable --prefer-dist --no-interaction
+            - name: Rector (informational)
+              run: vendor/bin/rector --dry-run || true
+            - name: Security audit
+              run: composer audit --no-dev

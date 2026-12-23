@@ -1,0 +1,63 @@
+{
+    "name": "ozankurt/laravel-modules-inbox",
+    "description": "Internal email-style messaging between users of one Laravel app: folders, drafts, threads, attachments, junk and blocks. Headless, with an opt-in JSON API and Filament admin.",
+    "keywords": ["laravel", "filament", "kurtmodules", "inbox", "messaging", "mailbox"],
+    "license": "MIT",
+    "authors": [{ "name": "Ozan Kurt", "email": "ozankurt2@gmail.com" }],
+    "require": {
+        "php": "^8.4",
+        "ext-dom": "*",
+        "ext-fileinfo": "*",
+        "illuminate/broadcasting": "^13.0",
+        "illuminate/contracts": "^13.0",
+        "illuminate/database": "^13.0",
+        "illuminate/notifications": "^13.0",
+        "illuminate/support": "^13.0",
+        "ozankurt/laravel-modules-core": "^2.0",
+        "spatie/laravel-medialibrary": "^11.0",
+        "spatie/laravel-package-tools": "^1.93"
+    },
+    "require-dev": {
+        "filament/filament": "^3.0 || ^4.0 || ^5.0",
+        "larastan/larastan": "^3.0",
+        "laravel/pint": "^1.18",
+        "orchestra/testbench": "^11.0",
+        "pestphp/pest": "^5.0",
+        "pestphp/pest-plugin-laravel": "^5.0",
+        "rector/rector": "^2.0"
+    },
+    "suggest": {
+        "league/commonmark": "Required for the markdown body format (installed with laravel/framework).",
+        "laravel/scout": "Optional search driver; see the inbox.search config block."
+    },
+    "repositories": [
+        { "type": "vcs", "url": "https://github.com/OzanKurt/laravel-modules-core" }
+    ],
+    "autoload": {
+        "psr-4": { "Kurt\\Modules\\Inbox\\": "src/" }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Kurt\\Modules\\Inbox\\Tests\\": "tests/",
+            "Database\\Factories\\Kurt\\Modules\\Inbox\\": "database/factories/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": ["Kurt\\Modules\\Inbox\\Providers\\InboxServiceProvider"],
+            "aliases": { "Inbox": "Kurt\\Modules\\Inbox\\Facades\\Inbox" }
+        }
+    },
+    "scripts": {
+        "test": "vendor/bin/pest",
+        "lint": "vendor/bin/pint --test",
+        "format": "vendor/bin/pint",
+        "stan": "vendor/bin/phpstan analyse -c phpstan-filament-v5.neon --memory-limit=2G"
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": { "pestphp/pest-plugin": true }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

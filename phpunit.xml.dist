@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+    backupGlobals="false"
+    bootstrap="vendor/autoload.php"
+    colors="true"
+    processIsolation="false"
+    stopOnFailure="false"
+    cacheDirectory="build/.phpunit.cache"
+>
+    <testsuites>
+        <testsuite name="Unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="Feature">
+            <directory>tests/Feature</directory>
+        </testsuite>
+        <testsuite name="Api">
+            <directory>tests/Api</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>src</directory>
+        </include>
+        <!--
+            Only one Filament major is installed at a time. Coverage is measured
+            in the Filament 5 cell (the dev default), so the V3 and V4 resource
+            sets, which cannot load there, are left out of the coverage source.
+            They are smoke-tested in their own CI cells.
+        -->
+        <exclude>
+            <directory>src/Filament/V3</directory>
+            <directory>src/Filament/V4</directory>
+        </exclude>
+    </source>
+</phpunit>

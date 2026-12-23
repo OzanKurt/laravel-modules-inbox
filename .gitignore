@@ -1,0 +1,9 @@
+/vendor
+/build
+/inspirations
+.phpunit.result.cache
+composer.lock.bak
+.idea
+.phpstorm.meta.php
+REPORT.md
+/composer.lock
