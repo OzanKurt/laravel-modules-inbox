@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -65,7 +66,7 @@ it('prunes messages and drafts orphaned by deletes that skipped model events', f
 });
 
 it('schedules the orphan prune next to the trash purge', function () {
-    $commands = collect(app(Illuminate\Console\Scheduling\Schedule::class)->events())->map(fn ($e) => $e->command)->implode(' ');
+    $commands = collect(app(Schedule::class)->events())->map(fn ($e) => $e->command)->implode(' ');
 
     expect($commands)->toContain('inbox:prune-orphans')->toContain('inbox:purge-trash');
 });

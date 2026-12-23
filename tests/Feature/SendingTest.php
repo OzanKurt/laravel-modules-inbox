@@ -65,6 +65,12 @@ it('rejects unknown recipients', function () {
     Inbox::send($this->user(), ['to' => [999], 'subject' => 's', 'body' => 'b']);
 })->throws(InvalidRecipients::class);
 
+it('leaves no draft behind when a send has no recipients', function () {
+    expect(fn () => Inbox::send($this->user(), ['subject' => 's', 'body' => 'b']))
+        ->toThrow(NoRecipients::class)
+        ->and(Message::withTrashed()->count())->toBe(0);
+});
+
 it('rejects too many recipients', function () {
     config(['inbox.sending.max_recipients' => 1]);
     Inbox::send($this->user(), ['to' => [$this->user()->id, $this->user()->id], 'subject' => 's', 'body' => 'b']);

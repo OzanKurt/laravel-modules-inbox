@@ -6,6 +6,8 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Kurt\Modules\Inbox\Enums\RecipientType;
+use Kurt\Modules\Inbox\Exceptions\ContentRejected;
+use Kurt\Modules\Inbox\Exceptions\NoRecipients;
 use Kurt\Modules\Inbox\Exceptions\NotAParticipant;
 use Kurt\Modules\Inbox\Facades\Inbox;
 use Kurt\Modules\Inbox\Models\Entry;
@@ -41,9 +43,26 @@ it('reply all adds to and cc but never bcc', function () {
     expect($reply->recipients->pluck('user_id')->sort()->values()->all())->toBe([$this->alice->id, $this->carol->id])
         ->and($reply->recipients->pluck('type')->contains(RecipientType::Bcc))->toBeFalse();
 
-    // A bcc recipient replying all does not expose the other addressees' bcc either.
+    // A bcc recipient replying all writes to the sender only, so the others never learn of the bcc.
     $fromBcc = Inbox::reply($this->dave, ($this->entryOf)($this->dave), ['body' => 'x'], all: true);
-    expect($fromBcc->recipients->pluck('user_id')->contains($this->dave->id))->toBeFalse();
+    expect($fromBcc->recipients->pluck('user_id')->all())->toBe([$this->alice->id]);
+});
+
+it('refuses a reply or forward token that belongs to a draft', function () {
+    Inbox::saveDraft($this->bob, ['subject' => 'd', 'client_token' => 'tok-1']);
+
+    expect(fn () => Inbox::reply($this->bob, ($this->entryOf)($this->bob), ['body' => 'x', 'client_token' => 'tok-1']))
+        ->toThrow(ContentRejected::class)
+        ->and(fn () => Inbox::forward($this->bob, ($this->entryOf)($this->bob), ['to' => [$this->eve->id], 'body' => 'x', 'client_token' => 'tok-1']))
+        ->toThrow(ContentRejected::class);
+});
+
+it('leaves no draft behind when a forward cannot be delivered', function () {
+    $before = Message::withTrashed()->count();
+
+    expect(fn () => Inbox::forward($this->bob, ($this->entryOf)($this->bob), ['body' => 'x']))
+        ->toThrow(NoRecipients::class)
+        ->and(Message::withTrashed()->count())->toBe($before);
 });
 
 it('the sender replying to their own message writes to the original addressees', function () {

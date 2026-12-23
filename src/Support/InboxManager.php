@@ -59,6 +59,7 @@ use Kurt\Modules\Inbox\Models\Message;
 use Kurt\Modules\Inbox\Models\Recipient;
 use Kurt\Modules\Inbox\Notifications\NewInboxMessageNotification;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
+use Throwable;
 
 /**
  * The headless inbox API. Every state change goes through here, dispatches its
@@ -120,7 +121,7 @@ final class InboxManager
             return $winner->isDraft() ? $this->deliver($from, $this->asDraft($winner)) : $winner;
         }
 
-        return $this->deliver($from, $draft);
+        return $this->deliverFresh($from, $draft);
     }
 
     /**
@@ -217,8 +218,8 @@ final class InboxManager
 
         $composition = Composition::from($data);
 
-        if ($composition->clientToken !== null && ($existing = $this->findByToken($user, $composition->clientToken)) !== null && ! $existing->isDraft()) {
-            return $existing;
+        if ($composition->clientToken !== null && ($existing = $this->findByToken($user, $composition->clientToken)) !== null) {
+            return $existing->isDraft() ? throw ContentRejected::make('The client token belongs to a draft.') : $existing;
         }
 
         $me = (string) $this->key($user);
@@ -229,8 +230,10 @@ final class InboxManager
             $to = $visible->where('type', RecipientType::To)->pluck('user_id')->all();
             $cc = $all ? $visible->where('type', RecipientType::Cc)->pluck('user_id')->all() : [];
         } else {
+            // A bcc recipient replying all writes to the sender only, or the others would learn of the bcc.
+            $isBcc = $recipients->contains(fn (Recipient $r): bool => (string) $r->user_id === $me && $r->type === RecipientType::Bcc);
             $to = $message->sender_id !== null ? [$message->sender_id] : [];
-            $cc = $all
+            $cc = $all && ! $isBcc
                 ? $visible->pluck('user_id')->reject(fn ($id): bool => (string) $id === $me)->all()
                 : [];
         }
@@ -247,7 +250,7 @@ final class InboxManager
 
         $this->hitRateLimit($user);
 
-        return $this->deliver($user, $this->persistDraft($user, $composition, parent: $message));
+        return $this->deliverFresh($user, $this->persistDraft($user, $composition, parent: $message));
     }
 
     /**
@@ -263,8 +266,8 @@ final class InboxManager
 
         $composition = Composition::from($data);
 
-        if ($composition->clientToken !== null && ($existing = $this->findByToken($user, $composition->clientToken)) !== null && ! $existing->isDraft()) {
-            return $existing;
+        if ($composition->clientToken !== null && ($existing = $this->findByToken($user, $composition->clientToken)) !== null) {
+            return $existing->isDraft() ? throw ContentRejected::make('The client token belongs to a draft.') : $existing;
         }
 
         $format = $composition->format ?? $this->defaultFormat();
@@ -285,11 +288,11 @@ final class InboxManager
 
         $draft = $this->persistDraft($user, $composition, forwardOf: $message);
 
-        foreach ($message->getMedia(Message::attachmentCollection()) as $media) {
-            $this->attachments->copy($media, $draft, $user);
-        }
-
-        return $this->deliver($user, $draft);
+        return $this->deliverFresh($user, $draft, function () use ($message, $draft, $user): void {
+            foreach ($message->getMedia(Message::attachmentCollection()) as $media) {
+                $this->attachments->copy($media, $draft, $user);
+            }
+        });
     }
 
     public function attach(Model $author, Draft $draft, UploadedFile $file): Media
@@ -762,9 +765,32 @@ final class InboxManager
         return $message;
     }
 
+    /**
+     * Delivers a draft this call just created. If delivery fails before the
+     * message is sent, the draft goes too, so a refused send leaves nothing.
+     *
+     * @param  (callable(): void)|null  $prepare
+     */
+    private function deliverFresh(Model $from, Draft $draft, ?callable $prepare = null): Message
+    {
+        try {
+            if ($prepare !== null) {
+                $prepare();
+            }
+
+            return $this->deliver($from, $draft);
+        } catch (Throwable $e) {
+            if (Message::query()->whereKey($draft->getKey())->whereNull('sent_at')->exists()) {
+                $this->dropDraft($draft, $this->key($from));
+            }
+
+            throw $e;
+        }
+    }
+
     private function notify(Entry $entry): void
     {
-        if (! (bool) config('inbox.notifications.enabled', false)) {
+        if ($entry->folder === Folder::Junk || ! (bool) config('inbox.notifications.enabled', false)) {
             return;
         }
 
@@ -1019,11 +1045,10 @@ final class InboxManager
 
         $key = 'inbox-send:'.$this->key($user);
 
-        if ($this->limiter->tooManyAttempts($key, $max)) {
+        // One atomic increment, so concurrent sends cannot all pass a stale check.
+        if ($this->limiter->increment($key, 60) > $max) {
             throw TooManyMessages::retryAfter($this->limiter->availableIn($key));
         }
-
-        $this->limiter->hit($key, 60);
     }
 
     private function assertParticipant(Model $user, Message $message): void

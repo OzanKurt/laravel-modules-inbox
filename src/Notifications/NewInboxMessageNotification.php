@@ -34,8 +34,14 @@ final class NewInboxMessageNotification extends Notification
 
         return (new MailMessage)
             ->subject(is_string($subject) ? $subject : 'New message')
-            ->line((string) $data['subject'])
-            ->line((string) $data['preview']);
+            ->line($this->plain((string) $data['subject']))
+            ->line($this->plain((string) $data['preview']));
+    }
+
+    /** Mail lines are rendered as Markdown; sender text must not become links or markup. */
+    private function plain(string $text): string
+    {
+        return (string) preg_replace('/[\\\\`*_{}\[\]()#+\-.!|<>~]/', '\\\\$0', $text);
     }
 
     /**

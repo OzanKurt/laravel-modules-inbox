@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Mail\Markdown;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\Notification;
 use Kurt\Modules\Inbox\Facades\Inbox;
@@ -19,6 +20,29 @@ it('sends no notification unless enabled', function () {
     Inbox::send($this->alice, ['to' => [$this->bob->id], 'subject' => 's', 'body' => 'b']);
 
     Notification::assertNothingSent();
+});
+
+it('does not notify about mail that lands in junk', function () {
+    Notification::fake();
+    config(['inbox.notifications.enabled' => true]);
+    Inbox::markJunk($this->bob, $this->alice);
+
+    Inbox::send($this->alice, ['to' => [$this->bob->id], 'subject' => 's', 'body' => 'b']);
+
+    Notification::assertNothingSent();
+});
+
+it('escapes Markdown in the mail lines so a subject cannot become a link', function () {
+    Notification::fake();
+    config(['inbox.notifications.enabled' => true, 'inbox.notifications.channels' => ['mail']]);
+
+    Inbox::send($this->alice, ['to' => [$this->bob->id], 'subject' => '[Verify](https://evil.example)', 'body' => '**urgent** <b>x</b>']);
+
+    Notification::assertSentTo($this->bob, NewInboxMessageNotification::class, function (NewInboxMessageNotification $n) {
+        $html = (string) Markdown::parse(implode("\n\n", $n->toMail($this->bob)->introLines));
+
+        return ! str_contains($html, '<a ') && ! str_contains($html, '<strong>') && str_contains($html, 'Verify');
+    });
 });
 
 it('notifies each recipient through the configured channels', function () {
