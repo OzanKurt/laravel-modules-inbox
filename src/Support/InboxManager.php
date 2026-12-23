@@ -635,6 +635,7 @@ final class InboxManager
         $rendered = $this->renderer->render($composition->body, $format);
         $subject = trim($composition->subject);
         $authorId = $this->key($author);
+        $isNew = $draft === null;
 
         $draft = DB::transaction(function () use ($draft, $parent, $forwardOf, $subject, $rendered, $format, $composition, $addressees, $authorId): Draft {
             if ($draft === null) {
@@ -675,8 +676,17 @@ final class InboxManager
         });
 
         // Files are written after the commit so no row lock waits on the disk.
-        foreach ($composition->attachments as $file) {
-            $this->attach($author, $draft, $file);
+        try {
+            foreach ($composition->attachments as $file) {
+                $this->attach($author, $draft, $file);
+            }
+        } catch (Throwable $e) {
+            // A draft this call created goes with its files; an existing draft keeps what it had.
+            if ($isNew) {
+                $this->dropDraft($draft, $authorId);
+            }
+
+            throw $e;
         }
 
         $this->dispatch(new DraftSaved($draft));

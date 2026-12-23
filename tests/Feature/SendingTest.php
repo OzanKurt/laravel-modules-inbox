@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Storage;
 use Kurt\Modules\Inbox\Contracts\MessagingPolicy;
 use Kurt\Modules\Inbox\Enums\EntryRole;
 use Kurt\Modules\Inbox\Enums\Folder;
@@ -11,12 +13,14 @@ use Kurt\Modules\Inbox\Enums\RecipientType;
 use Kurt\Modules\Inbox\Events\DraftSaved;
 use Kurt\Modules\Inbox\Events\MessageSent;
 use Kurt\Modules\Inbox\Events\NewInboxMessage;
+use Kurt\Modules\Inbox\Exceptions\AttachmentRejected;
 use Kurt\Modules\Inbox\Exceptions\InvalidRecipients;
 use Kurt\Modules\Inbox\Exceptions\NoRecipients;
 use Kurt\Modules\Inbox\Exceptions\RecipientNotAllowed;
 use Kurt\Modules\Inbox\Facades\Inbox;
 use Kurt\Modules\Inbox\Models\Entry;
 use Kurt\Modules\Inbox\Models\Message;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 it('sends a message and creates a sent entry and one inbox entry per recipient', function () {
     Event::fake([MessageSent::class, NewInboxMessage::class, DraftSaved::class]);
@@ -110,4 +114,17 @@ it('lets a user write to themselves with separate sent and inbox copies', functi
 
     expect(Entry::query()->where('user_id', $alice->id)->pluck('folder')->map->value->sort()->values()->all())
         ->toBe(['inbox', 'sent']);
+});
+
+it('leaves no draft, entries or files behind when an attachment is rejected', function () {
+    Storage::fake('local');
+    $png = UploadedFile::fake()->image('ok.png', 4, 4);
+    $zip = UploadedFile::fake()->createWithContent('a.zip', "PK\x03\x04".str_repeat("\0", 64));
+
+    expect(fn () => Inbox::send($this->user(), ['to' => [$this->user()->id], 'subject' => 's', 'body' => 'b', 'attachments' => [$png, $zip]]))
+        ->toThrow(AttachmentRejected::class)
+        ->and(Message::withTrashed()->count())->toBe(0)
+        ->and(Entry::withTrashed()->count())->toBe(0)
+        ->and(Media::query()->count())->toBe(0)
+        ->and(Storage::disk('local')->allFiles())->toBe([]);
 });
