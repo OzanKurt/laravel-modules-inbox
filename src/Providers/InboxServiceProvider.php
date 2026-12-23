@@ -34,6 +34,7 @@ use Kurt\Modules\Inbox\Support\AllowAllMessaging;
 use Kurt\Modules\Inbox\Support\DatabaseSearch;
 use Kurt\Modules\Inbox\Support\InboxManager;
 use Spatie\LaravelPackageTools\Package;
+use WeakMap;
 
 final class InboxServiceProvider extends PackageServiceProvider
 {
@@ -140,19 +141,34 @@ final class InboxServiceProvider extends PackageServiceProvider
         }
 
         // A soft delete keeps the account restorable, so only a real delete cleans up.
-        $event = in_array(SoftDeletes::class, class_uses_recursive($class), true) ? 'forceDeleted' : 'deleted';
+        $soft = in_array(SoftDeletes::class, class_uses_recursive($class), true);
+        $events = $this->app->make(Dispatcher::class);
+        /** @var WeakMap<Model, list<int|string>> $pending */
+        $pending = new WeakMap;
 
-        // Only after the delete succeeded and committed: a vetoed or rolled-back
-        // delete keeps the user, so it must keep their mailbox and files too.
-        // The FK cascade has already dropped the user's entries and nulled their
-        // drafts' sender by then, so the orphan prune finds what is left.
-        $this->app->make(Dispatcher::class)->listen(
-            "eloquent.{$event}: {$class}",
-            fn (Model $user) => DB::afterCommit(function () use ($user): void {
-                $inbox = $this->app->make(InboxManager::class);
-                $inbox->forgetUser($user);
-                $inbox->pruneOrphans();
-            }),
+        // Before the delete: note which messages to check, read-only, because the
+        // FK cascade drops the user's entries. A vetoed delete stops here.
+        $events->listen(
+            'eloquent.'.($soft ? 'forceDeleting' : 'deleting').": {$class}",
+            function (Model $user) use ($pending): void {
+                $pending[$user] = $this->app->make(InboxManager::class)->messageIdsOf($user);
+            },
+        );
+
+        // Only after the delete succeeded and committed: a rolled-back delete keeps
+        // the user, so it must keep their mailbox and files too.
+        $events->listen(
+            'eloquent.'.($soft ? 'forceDeleted' : 'deleted').": {$class}",
+            function (Model $user) use ($pending): void {
+                $ids = $pending[$user] ?? [];
+                unset($pending[$user]);
+
+                DB::afterCommit(function () use ($user, $ids): void {
+                    $inbox = $this->app->make(InboxManager::class);
+                    $inbox->forgetUser($user);
+                    $inbox->pruneOrphans($ids);
+                });
+            },
         );
     }
 }

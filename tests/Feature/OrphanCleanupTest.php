@@ -86,3 +86,18 @@ it('keeps all inbox data when the user delete is vetoed', function () {
         ->and(Entry::withTrashed()->where('user_id', $this->alice->id)->count())->toBe($entries)
         ->and(Message::withTrashed()->whereKey($sent->id)->exists())->toBeTrue();
 });
+
+it('prunes only the deleted user\'s messages and leaves unrelated orphans to the command', function () {
+    $alone = Inbox::send($this->alice, ['to' => [$this->bob->id], 'subject' => 'alone', 'body' => 'b']);
+    Inbox::purge(Entry::query()->where('user_id', $this->bob->id)->firstOrFail());
+    $dave = $this->user('Dave');
+    $unrelated = Inbox::send($this->carol, ['to' => [$dave->id], 'subject' => 'unrelated', 'body' => 'b']);
+    DB::table('users')->whereIn('id', [$this->carol->id, $dave->id])->delete();
+
+    $this->alice->delete();
+
+    expect(Message::withTrashed()->whereKey($alone->id)->exists())->toBeFalse()
+        ->and(Message::withTrashed()->whereKey($unrelated->id)->exists())->toBeTrue();
+
+    $this->artisan('inbox:prune-orphans')->expectsOutputToContain('Pruned 1 orphaned inbox messages.')->assertSuccessful();
+});

@@ -173,6 +173,22 @@ final class InboxManager
      * message keeps a null sender. Runs on user deletion; call it yourself
      * when users are deleted without model events.
      */
+    /**
+     * Ids of the messages a user holds an entry for, plus their drafts: what a
+     * prune after their deletion has to look at. Read-only.
+     *
+     * @return list<int|string>
+     */
+    public function messageIdsOf(Model|int|string $user): array
+    {
+        $id = $user instanceof Model ? $user->getKey() : $user;
+
+        /** @var list<int|string> */
+        return Entry::withTrashed()->where('user_id', $id)->distinct()->pluck('message_id')
+            ->merge(Message::withTrashed()->whereNull('sent_at')->where('sender_id', $id)->pluck('id'))
+            ->unique()->values()->all();
+    }
+
     public function forgetUser(Model|int|string $user): void
     {
         $id = $user instanceof Model ? $user->getKey() : $user;
@@ -186,11 +202,19 @@ final class InboxManager
 
     /**
      * Deletes messages no user holds any more and drafts whose author is gone,
-     * files included. Catches deletes that bypassed forgetUser.
+     * files included. Catches deletes that bypassed forgetUser. Pass message
+     * ids to check only those instead of the whole table.
+     *
+     * @param  list<int|string>|null  $only
      */
-    public function pruneOrphans(): int
+    public function pruneOrphans(?array $only = null): int
     {
+        if ($only === []) {
+            return 0;
+        }
+
         $ids = Message::withTrashed()
+            ->when($only !== null, fn (Builder $query) => $query->whereKey($only))
             ->where(fn (Builder $query) => $query
                 ->where(fn (Builder $sent) => $sent->whereNotNull('sent_at')
                     ->whereDoesntHave('entries', fn (Builder $entries) => $entries->withTrashed()->whereNull('purged_at')))
