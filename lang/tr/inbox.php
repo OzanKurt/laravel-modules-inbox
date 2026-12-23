@@ -42,6 +42,7 @@ return [
         'recipients' => 'Alıcılar',
         'sent_at' => 'Gönderildi',
         'hidden' => 'Gizlendi',
+        'deleted_at' => 'Silindi',
         'hide' => 'Gizle',
         'unhide' => 'Göster',
         'purge' => 'Kalıcı sil',

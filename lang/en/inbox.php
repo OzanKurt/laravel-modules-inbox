@@ -42,6 +42,7 @@ return [
         'recipients' => 'Recipients',
         'sent_at' => 'Sent',
         'hidden' => 'Hidden',
+        'deleted_at' => 'Deleted',
         'hide' => 'Hide',
         'unhide' => 'Unhide',
         'purge' => 'Purge',

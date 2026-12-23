@@ -72,6 +72,7 @@ class MessageResource extends Resource
                     ->boolean()
                     ->getStateUsing(fn (Message $record): bool => $record->isHidden()),
                 TextColumn::make('deleted_at')
+                    ->label(Trans::get('admin.deleted_at'))
                     ->dateTime()
                     ->placeholder('-')
                     ->toggleable(),

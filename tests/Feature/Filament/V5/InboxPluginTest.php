@@ -2,8 +2,12 @@
 
 declare(strict_types=1);
 
+use Filament\Actions\Action;
 use Filament\Facades\Filament;
+use Filament\Tables\Table;
+use Illuminate\Support\Facades\Gate;
 use Kurt\Modules\Core\Support\FilamentVersion;
+use Kurt\Modules\Inbox\Facades\Inbox;
 use Kurt\Modules\Inbox\Filament\InboxPlugin;
 use Kurt\Modules\Inbox\Filament\V5\Resources\BlockResource;
 use Kurt\Modules\Inbox\Filament\V5\Resources\BlockResource\Pages\ListBlocks;
@@ -62,9 +66,9 @@ it('builds the block table', function () {
  * @param  class-string  $resource
  * @param  class-string  $page
  */
-function v5TableAction(string $resource, string $page, string $name, bool $bulk = false): \Filament\Actions\Action
+function v5TableAction(string $resource, string $page, string $name, bool $bulk = false): Action
 {
-    $table = $resource::table(\Filament\Tables\Table::make(app($page)));
+    $table = $resource::table(Table::make(app($page)));
     $actions = $bulk ? $table->getFlatBulkActions() : $table->getFlatActions();
 
     return $actions[$name];
@@ -75,7 +79,7 @@ it('denies both resources and every moderation action without the moderateInbox 
     Filament::getPanel('admin')->strictAuthorization($strict);
 
     $message = Message::factory()->create();
-    $block = \Kurt\Modules\Inbox\Facades\Inbox::block($this->user('Alice'), $this->user('Bob'));
+    $block = Inbox::block($this->user('Alice'), $this->user('Bob'));
     $this->actingAs($this->user('Panel'));
 
     expect(MessageResource::canViewAny())->toBeFalse()
@@ -99,10 +103,10 @@ it('denies both resources and every moderation action without the moderateInbox 
 it('allows both resources and the moderation actions with the moderateInbox gate', function (bool $strict) {
     Filament::setCurrentPanel(Filament::getPanel('admin'));
     Filament::getPanel('admin')->strictAuthorization($strict);
-    \Illuminate\Support\Facades\Gate::define('moderateInbox', fn ($user) => $user->name === 'Moderator');
+    Gate::define('moderateInbox', fn ($user) => $user->name === 'Moderator');
 
     $message = Message::factory()->create();
-    $block = \Kurt\Modules\Inbox\Facades\Inbox::block($this->user('Alice'), $this->user('Bob'));
+    $block = Inbox::block($this->user('Alice'), $this->user('Bob'));
     $this->actingAs($this->user('Moderator'));
 
     expect(MessageResource::canViewAny())->toBeTrue()
@@ -117,3 +121,9 @@ it('allows both resources and the moderation actions with the moderateInbox gate
     expect(v5TableAction(MessageResource::class, ListMessages::class, 'purge', bulk: true)->isAuthorized())->toBeTrue()
         ->and(v5TableAction(BlockResource::class, ListBlocks::class, 'remove')->record($block)->isAuthorized())->toBeTrue();
 })->with(['default' => false, 'strict authorization' => true]);
+
+it('labels the trashed column through the translations', function () {
+    $table = MessageResource::table(Table::make(app(ListMessages::class)));
+
+    expect($table->getColumn('deleted_at')->getLabel())->toBe('Deleted');
+});
