@@ -19,3 +19,16 @@ All notable changes to `ozankurt/laravel-modules-inbox` are documented here. The
 - `inbox:purge-trash` command, scheduled daily.
 - Filament 3, 4 and 5 resources for message moderation and user blocks.
 - English and Turkish translations.
+- `Inbox::forgetUser()`, run when a user is deleted, and the daily `inbox:prune-orphans` command.
+- `BlockPolicy` and the Filament abilities on `MessagePolicy`; a deny-all default `moderateInbox` gate.
+
+### Security
+
+- Filament moderation resources and actions now require the `moderateInbox` gate.
+- Deleting a user no longer leaves their drafts, unheld messages and files behind.
+- Draft addressees and junk or block targets pass the messaging policy; unknown and forbidden ids answer alike.
+- Other users' entries, drafts, labels and attachments answer 404.
+- Search escapes `%` and `_` and no longer matches email addresses by default.
+- A bcc recipient's reply all goes to the sender only; message payloads no longer carry `parent_id` and `forwarded_from_id`.
+- Mail notification lines escape Markdown; junk mail sends no notification.
+- The send rate limit counts with one atomic increment; a refused send leaves no draft.

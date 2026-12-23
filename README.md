@@ -104,9 +104,11 @@ final class SameTenantMessaging implements MessagingPolicy
 }
 ```
 
+The policy also decides whom a user can see. Draft addressees are checked when the draft is saved, and a user may junk or block only someone they can write to or receive from. An unknown id and a forbidden id give the same 422, so the API cannot be used to look up names by id. A bcc recipient who replies all writes to the sender only.
+
 ## JSON API
 
-Set `INBOX_HTTP_MODE=api`. Routes are registered under `api/inbox` (name prefix `inbox.api.`), all behind the auth middleware and the `inbox-api` throttle.
+Set `INBOX_HTTP_MODE=api`. Routes are registered under `api/inbox` (name prefix `inbox.api.`), all behind the auth middleware and the `inbox-api` throttle. Entries, drafts, labels and attachments of other users answer 404, the same as missing ids.
 
 | Method | Path | Action |
 |---|---|---|
@@ -132,23 +134,34 @@ Responses never contain another user's bcc: the sender sees all recipients, any 
 
 ## Broadcasting
 
-Opt-in with `INBOX_BROADCASTING=true`. The module registers the `inbox.user.{id}` private channel (each user may join only their own) and broadcasts `NewInboxMessage` (as `inbox.message`) to each recipient. The payload holds the entry id, message id, conversation id, folder, subject, a plain-text preview and the sender; no body and no recipient list. Your app must enable broadcasting routes itself (`withBroadcasting()`).
+Opt-in with `INBOX_BROADCASTING=true`. The module registers the `inbox.user.{id}` private channel (each user may join only their own) and broadcasts `NewInboxMessage` (as `inbox.message`) to each recipient. The payload holds the entry id, message id, conversation id, folder, subject, a plain-text preview and the sender; no body and no recipient list. Your app must enable broadcasting routes itself (`withBroadcasting()`); unlike laravel-modules-chat, the module does not call `Broadcast::routes()`, so the app keeps control of the auth endpoint's middleware.
 
 ## Notifications
 
-Opt-in with `INBOX_NOTIFICATIONS=true`; channels from `inbox.notifications.channels` (default `database`). The user model must use `Notifiable`.
+Opt-in with `INBOX_NOTIFICATIONS=true`; channels from `inbox.notifications.channels` (default `database`). The user model must use `Notifiable`. Messages that land in junk send no notification. Mail lines escape Markdown, so a subject cannot render as a link.
 
 ## Attachments
 
-Stored with medialibrary on the disk in `inbox.attachments.disk` (default `local`, which is private) and served only through the authorised download route, always as an attachment with `nosniff` and a sandbox CSP. The MIME type is detected from the file content. Defaults: 5 MiB per file, 5 files per message, 100 MiB per user, images, PDF and plain text only. Files are written outside any database transaction.
+Stored with medialibrary on the disk in `inbox.attachments.disk` (default `local`, which is private; this deliberately differs from the modules' usual `{slug}.media.disk` key with a `public` default, because inbox files must never be publicly reachable) and served only through the authorised download route, always as an attachment with `nosniff` and a sandbox CSP. The MIME type is detected from the file content. Defaults: 5 MiB per file, 5 files per message, 100 MiB per user, images, PDF and plain text only. Files are written outside any database transaction.
 
 ## Trash retention
 
 `inbox:purge-trash` purges entries trashed more than `inbox.trash.retention_days` (default 30) ago. It is scheduled daily when `inbox.trash.schedule` is true.
 
+## Deleted users
+
+When a user model is deleted (force-deleted, for soft-deleting models), the module calls `Inbox::forgetUser($user)`: it discards the user's drafts and purges their entries, so every message nobody else holds is deleted with its files. Copies other users hold stay, with a null sender. Turn this off with `inbox.cleanup.on_user_delete`.
+
+Deletes that fire no model events (query-builder deletes, deletes in another app) leave orphans behind. `inbox:prune-orphans` deletes messages no user holds and drafts without an author, files included. The module schedules it daily together with `inbox:purge-trash`; if you turn `inbox.trash.schedule` off, schedule both yourself:
+
+```php
+Schedule::command('inbox:purge-trash')->daily();
+Schedule::command('inbox:prune-orphans')->daily();
+```
+
 ## Search
 
-The default driver runs LIKE queries over subject, body and participant names (`inbox.search.user_columns`). For Scout, set `inbox.search.driver` to `Kurt\Modules\Inbox\Support\ScoutSearch` and `inbox.search.scout_model` to a subclass of `Kurt\Modules\Inbox\Models\Message` that uses `Laravel\Scout\Searchable`.
+The default driver runs LIKE queries over subject, body and participant names (`inbox.search.user_columns`, default `['name']`). `%` and `_` in the term match literally. Adding `email` lets users find out correspondents' addresses by searching prefixes, so leave it out unless addresses are public in your app. For Scout, set `inbox.search.driver` to `Kurt\Modules\Inbox\Support\ScoutSearch` and `inbox.search.scout_model` to a subclass of `Kurt\Modules\Inbox\Models\Message` that uses `Laravel\Scout\Searchable`. Keep recipients out of its `toSearchableArray()`: a match applies to every holder of the message, so an indexed bcc name would let other recipients find it. The driver reads at most 1000 matching keys.
 
 ## Filament
 
@@ -156,7 +169,15 @@ The default driver runs LIKE queries over subject, body and participant names (`
 $panel->plugin(\Kurt\Modules\Inbox\Filament\InboxPlugin::make());
 ```
 
-Adds a message moderation resource (hide, unhide, purge; drafts are never listed) and a user block resource. Define a `moderateInbox` gate to grant the `moderate` ability on messages outside Filament.
+Adds a message moderation resource (hide, unhide, purge; drafts are never listed) and a user block resource.
+
+Both resources and every action are closed by default. The module defines a `moderateInbox` gate that denies everyone unless your app defines its own, for example in `AppServiceProvider::boot()`:
+
+```php
+Gate::define('moderateInbox', fn (User $user) => $user->is_admin);
+```
+
+`MessagePolicy` and `BlockPolicy` implement every ability Filament checks, so the resources work with `->strictAuthorization()`. The same gate grants the `moderate`, `hide`, `unhide` and `purge` abilities on messages outside Filament.
 
 ## Events
 
