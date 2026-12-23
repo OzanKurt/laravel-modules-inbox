@@ -2,10 +2,12 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Query\Grammars\PostgresGrammar;
 use Illuminate\Support\Collection;
 use Kurt\Modules\Inbox\Enums\Folder;
 use Kurt\Modules\Inbox\Facades\Inbox;
 use Kurt\Modules\Inbox\Models\Message;
+use Kurt\Modules\Inbox\Support\DatabaseSearch;
 use Kurt\Modules\Inbox\Support\ScoutSearch;
 
 beforeEach(function () {
@@ -92,4 +94,14 @@ it('asks Scout for an explicit number of keys and still scopes them to the user'
 
     expect(Inbox::search($this->carol, 'anything')->count())->toBe(1)
         ->and($GLOBALS['scoutLimit'])->toBe(1000);
+});
+
+it('casts participant columns to text on Postgres and keeps the escape', function () {
+    $method = new ReflectionMethod(DatabaseSearch::class, 'escapedLike');
+    $expression = $method->invoke(app(DatabaseSearch::class), 'profile->name');
+
+    expect($expression->getValue(new PostgresGrammar(DB::connection())))
+        ->toBe("(\"profile\"->>'name')::text like ? escape '!'")
+        ->and($expression->getValue(DB::connection()->getQueryGrammar()))
+        ->toBe("json_extract(\"profile\", '$.\"name\"') like ? escape '!'");
 });

@@ -7,6 +7,7 @@ namespace Kurt\Modules\Inbox\Support;
 use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Grammar;
+use Illuminate\Database\Query\Grammars\PostgresGrammar;
 use Kurt\Modules\Core\Contracts\UserResolver;
 use Kurt\Modules\Inbox\Contracts\SearchDriver;
 use Kurt\Modules\Inbox\Enums\RecipientType;
@@ -86,7 +87,10 @@ final class DatabaseSearch implements SearchDriver
 
             public function getValue(Grammar $grammar): string
             {
-                return $grammar->wrap($this->column)." like ? escape '!'";
+                $column = $grammar->wrap($this->column);
+
+                // Laravel casts LIKE columns to text on Postgres, so json or numeric columns work.
+                return ($grammar instanceof PostgresGrammar ? "({$column})::text" : $column)." like ? escape '!'";
             }
         };
     }
