@@ -57,3 +57,63 @@ it('builds the block table', function () {
         ->and(tableActionNames(BlockResource::class, ListBlocks::class))->toContain('remove')
         ->and(array_keys(BlockResource::getPages()))->toBe(['index']);
 });
+
+/**
+ * @param  class-string  $resource
+ * @param  class-string  $page
+ */
+function v5TableAction(string $resource, string $page, string $name, bool $bulk = false): \Filament\Actions\Action
+{
+    $table = $resource::table(\Filament\Tables\Table::make(app($page)));
+    $actions = $bulk ? $table->getFlatBulkActions() : $table->getFlatActions();
+
+    return $actions[$name];
+}
+
+it('denies both resources and every moderation action without the moderateInbox gate', function (bool $strict) {
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+    Filament::getPanel('admin')->strictAuthorization($strict);
+
+    $message = Message::factory()->create();
+    $block = \Kurt\Modules\Inbox\Facades\Inbox::block($this->user('Alice'), $this->user('Bob'));
+    $this->actingAs($this->user('Panel'));
+
+    expect(MessageResource::canViewAny())->toBeFalse()
+        ->and(MessageResource::canDelete($message))->toBeFalse()
+        ->and(MessageResource::canForceDelete($message))->toBeFalse()
+        ->and(MessageResource::canRestore($message))->toBeFalse()
+        ->and(MessageResource::canEdit($message))->toBeFalse()
+        ->and(MessageResource::canDeleteAny())->toBeFalse()
+        ->and(BlockResource::canViewAny())->toBeFalse()
+        ->and(BlockResource::canDelete($block))->toBeFalse()
+        ->and(BlockResource::canEdit($block))->toBeFalse();
+
+    foreach (['hide', 'unhide', 'purge'] as $name) {
+        expect(v5TableAction(MessageResource::class, ListMessages::class, $name)->record($message)->isAuthorized())->toBeFalse();
+    }
+
+    expect(v5TableAction(MessageResource::class, ListMessages::class, 'purge', bulk: true)->isAuthorized())->toBeFalse()
+        ->and(v5TableAction(BlockResource::class, ListBlocks::class, 'remove')->record($block)->isAuthorized())->toBeFalse();
+})->with(['default' => false, 'strict authorization' => true]);
+
+it('allows both resources and the moderation actions with the moderateInbox gate', function (bool $strict) {
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+    Filament::getPanel('admin')->strictAuthorization($strict);
+    \Illuminate\Support\Facades\Gate::define('moderateInbox', fn ($user) => $user->name === 'Moderator');
+
+    $message = Message::factory()->create();
+    $block = \Kurt\Modules\Inbox\Facades\Inbox::block($this->user('Alice'), $this->user('Bob'));
+    $this->actingAs($this->user('Moderator'));
+
+    expect(MessageResource::canViewAny())->toBeTrue()
+        ->and(MessageResource::canEdit($message))->toBeFalse()
+        ->and(BlockResource::canViewAny())->toBeTrue()
+        ->and(BlockResource::canDelete($block))->toBeTrue();
+
+    foreach (['hide', 'unhide', 'purge'] as $name) {
+        expect(v5TableAction(MessageResource::class, ListMessages::class, $name)->record($message)->isAuthorized())->toBeTrue();
+    }
+
+    expect(v5TableAction(MessageResource::class, ListMessages::class, 'purge', bulk: true)->isAuthorized())->toBeTrue()
+        ->and(v5TableAction(BlockResource::class, ListBlocks::class, 'remove')->record($block)->isAuthorized())->toBeTrue();
+})->with(['default' => false, 'strict authorization' => true]);

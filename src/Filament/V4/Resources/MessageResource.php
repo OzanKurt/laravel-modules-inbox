@@ -86,17 +86,20 @@ class MessageResource extends Resource
             ])
             ->recordActions([
                 Action::make('hide')
+                    ->authorize('hide')
                     ->label(Trans::get('admin.hide'))
                     ->icon('heroicon-o-eye-slash')
                     ->requiresConfirmation()
                     ->visible(fn (Message $record): bool => ! $record->isHidden())
                     ->action(fn (Message $record) => app(InboxManager::class)->hide($record)),
                 Action::make('unhide')
+                    ->authorize('unhide')
                     ->label(Trans::get('admin.unhide'))
                     ->icon('heroicon-o-eye')
                     ->visible(fn (Message $record): bool => $record->isHidden())
                     ->action(fn (Message $record) => app(InboxManager::class)->hide($record, false)),
                 Action::make('purge')
+                    ->authorize('purge')
                     ->label(Trans::get('admin.purge'))
                     ->icon('heroicon-o-trash')
                     ->color('danger')
@@ -107,6 +110,7 @@ class MessageResource extends Resource
             ->toolbarActions([
                 BulkActionGroup::make([
                     BulkAction::make('purge')
+                        ->authorize('purge')
                         ->label(Trans::get('admin.purge'))
                         ->color('danger')
                         ->requiresConfirmation()

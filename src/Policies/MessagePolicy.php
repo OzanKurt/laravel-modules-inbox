@@ -4,17 +4,20 @@ declare(strict_types=1);
 
 namespace Kurt\Modules\Inbox\Policies;
 
-use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Kurt\Modules\Inbox\Models\Message;
+use Kurt\Modules\Inbox\Policies\Concerns\ChecksModeration;
 use Kurt\Modules\Inbox\Support\InboxManager;
 
 /**
  * Sent messages. A user may see, reply to and forward only a message they hold
- * a copy of; hidden messages are closed to everyone but moderators.
+ * a copy of; hidden messages are closed to everyone. The admin abilities
+ * (viewAny, hide, unhide, purge and the Filament ones) need `moderateInbox`.
  */
 class MessagePolicy
 {
+    use ChecksModeration;
+
     public function view(Authenticatable $user, Message $message): bool
     {
         if ($message->isHidden()) {
@@ -38,14 +41,24 @@ class MessagePolicy
         return $this->reply($user, $message);
     }
 
-    /**
-     * Hide, unhide or purge for everyone. Denied unless the app defines the
-     * `moderateInbox` gate and it allows the user.
-     */
-    public function moderate(Authenticatable $user, Message $message): bool
+    /** Hide, unhide or purge for everyone. */
+    public function moderate(Authenticatable $user, ?Message $message = null): bool
     {
-        $gate = app(Gate::class)->forUser($user);
+        return $this->moderates($user);
+    }
 
-        return $gate->has('moderateInbox') && $gate->allows('moderateInbox');
+    public function hide(Authenticatable $user, ?Message $message = null): bool
+    {
+        return $this->moderates($user);
+    }
+
+    public function unhide(Authenticatable $user, ?Message $message = null): bool
+    {
+        return $this->moderates($user);
+    }
+
+    public function purge(Authenticatable $user, ?Message $message = null): bool
+    {
+        return $this->moderates($user);
     }
 }

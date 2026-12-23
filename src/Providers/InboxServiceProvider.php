@@ -11,6 +11,7 @@ use Kurt\Modules\Core\Providers\PackageServiceProvider;
 use Kurt\Modules\Inbox\Console\Commands\PurgeTrashCommand;
 use Kurt\Modules\Inbox\Contracts\MessagingPolicy;
 use Kurt\Modules\Inbox\Contracts\SearchDriver;
+use Kurt\Modules\Inbox\Models\Block;
 use Kurt\Modules\Inbox\Models\Draft;
 use Kurt\Modules\Inbox\Models\Entry;
 use Kurt\Modules\Inbox\Models\Label;
@@ -18,6 +19,7 @@ use Kurt\Modules\Inbox\Models\Message;
 use Kurt\Modules\Inbox\Observers\EntryObserver;
 use Kurt\Modules\Inbox\Observers\MessageObserver;
 use Kurt\Modules\Inbox\Policies\AttachmentPolicy;
+use Kurt\Modules\Inbox\Policies\BlockPolicy;
 use Kurt\Modules\Inbox\Policies\DraftPolicy;
 use Kurt\Modules\Inbox\Policies\EntryPolicy;
 use Kurt\Modules\Inbox\Policies\LabelPolicy;
@@ -93,9 +95,17 @@ final class InboxServiceProvider extends PackageServiceProvider
         $gate->policy(Draft::class, DraftPolicy::class);
         $gate->policy(Entry::class, EntryPolicy::class);
         $gate->policy(Label::class, LabelPolicy::class);
+        $gate->policy(Block::class, BlockPolicy::class);
         $gate->define('inbox.attachment.download', AttachmentPolicy::class.'@download');
         $gate->define('inbox.attachment.upload', AttachmentPolicy::class.'@upload');
         $gate->define('inbox.attachment.delete', AttachmentPolicy::class.'@delete');
+
+        // Moderation is closed until the app defines its own gate, before or after this provider boots.
+        $this->app->booted(function () use ($gate): void {
+            if (! $gate->has('moderateInbox')) {
+                $gate->define('moderateInbox', fn (): bool => false);
+            }
+        });
 
         if ((bool) config('inbox.broadcasting.enabled', false)) {
             require __DIR__.'/../../routes/channels.php';

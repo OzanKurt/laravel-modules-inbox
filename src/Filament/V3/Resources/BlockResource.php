@@ -64,6 +64,7 @@ class BlockResource extends Resource
             ])
             ->actions([
                 Action::make('remove')
+                    ->authorize('delete')
                     ->label(Trans::get('admin.remove'))
                     ->icon('heroicon-o-x-mark')
                     ->requiresConfirmation()
