@@ -80,11 +80,21 @@ it('asks the messaging policy before delivering', function () {
     });
 
     $alice = $this->user('Alice');
+    $other = $this->user('Other tenant');
 
-    expect(fn () => Inbox::send($alice, ['to' => [$this->user('Other tenant')->id], 'subject' => 's', 'body' => 'b']))
-        ->toThrow(RecipientNotAllowed::class);
+    // Refused like an unknown id, before any draft is written.
+    expect(fn () => Inbox::send($alice, ['to' => [$other->id], 'subject' => 's', 'body' => 'b']))
+        ->toThrow(InvalidRecipients::class);
 
-    expect(Message::query()->sent()->count())->toBe(0);
+    expect(Message::withTrashed()->count())->toBe(0);
+
+    // A draft saved before the rule changed is refused at delivery.
+    $other->forceFill(['name' => 'Bob'])->save();
+    $draft = Inbox::saveDraft($alice, ['to' => [$other->id], 'subject' => 's', 'body' => 'b']);
+    $other->forceFill(['name' => 'Other tenant'])->save();
+
+    expect(fn () => Inbox::sendDraft($alice, $draft))->toThrow(RecipientNotAllowed::class)
+        ->and(Message::query()->sent()->count())->toBe(0);
 });
 
 it('lets a user write to themselves with separate sent and inbox copies', function () {

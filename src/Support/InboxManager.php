@@ -628,7 +628,7 @@ final class InboxManager
     {
         $format = $composition->format ?? ($draft->body_format ?? $this->defaultFormat());
         $this->assertContent($composition, $format);
-        $addressees = $this->resolveAddressees($composition);
+        $addressees = $this->resolveAddressees($author, $composition);
         $rendered = $this->renderer->render($composition->body, $format);
         $subject = trim($composition->subject);
         $authorId = $this->key($author);
@@ -819,9 +819,12 @@ final class InboxManager
     }
 
     /**
+     * Unknown users and users the author may not message fail the same way, so
+     * a draft cannot be used to probe which ids exist or whom they belong to.
+     *
      * @return array<string, string>
      */
-    private function resolveAddressees(Composition $composition): array
+    private function resolveAddressees(Model $author, Composition $composition): array
     {
         $addressees = $composition->addressees();
 
@@ -833,15 +836,17 @@ final class InboxManager
             return [];
         }
 
-        $found = $this->users->newQuery()
+        /** @var MessagingPolicy $policy */
+        $policy = app(MessagingPolicy::class);
+
+        $allowed = $this->users->newQuery()
             ->whereIn($this->users->primaryKey(), array_keys($addressees))
-            ->pluck($this->users->primaryKey())
-            ->map(fn ($id): string => (string) $id)
+            ->get()
+            ->filter(fn (Model $user): bool => $policy->canMessage($author, $user))
+            ->map(fn (Model $user): string => (string) $user->getKey())
             ->all();
 
-        $missing = array_diff(array_map('strval', array_keys($addressees)), $found);
-
-        if ($missing !== []) {
+        if (array_diff(array_map('strval', array_keys($addressees)), $allowed) !== []) {
             throw InvalidRecipients::make();
         }
 
@@ -906,7 +911,13 @@ final class InboxManager
             throw InvalidRecipients::make('A user cannot junk or block themselves.');
         }
 
-        if (! $this->users->newQuery()->whereKey($targetId)->exists()) {
+        // Only users who can write to each other may be junked or blocked, so the
+        // endpoint does not reveal users outside the caller's reach.
+        $other = $this->users->newQuery()->whereKey($targetId)->first();
+        /** @var MessagingPolicy $policy */
+        $policy = app(MessagingPolicy::class);
+
+        if ($other === null || (! $policy->canMessage($user, $other) && ! $policy->canMessage($other, $user))) {
             throw InvalidRecipients::make();
         }
 
