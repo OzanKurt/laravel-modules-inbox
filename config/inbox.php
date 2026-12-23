@@ -84,6 +84,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Deleted users
+    |--------------------------------------------------------------------------
+    |
+    | When a user model is deleted (force-deleted for soft-deleting models), the
+    | module removes their drafts and every message nobody else still holds,
+    | files included. `inbox:prune-orphans` catches deletes that fired no model
+    | events; it runs daily with the trash purge when `trash.schedule` is on.
+    |
+    */
+
+    'cleanup' => [
+        'on_user_delete' => true,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Attachments
     |--------------------------------------------------------------------------
     |

@@ -163,21 +163,44 @@ final class InboxManager
     {
         $this->assertDraftOwner($author, $draft);
 
-        $id = (int) $draft->getKey();
-        $conversationId = $draft->conversation_id;
+        $this->dropDraft($draft, $this->key($author));
+    }
 
-        // Files first, outside any transaction; then the rows.
-        $draft->clearMediaCollection(Message::attachmentCollection());
+    /**
+     * Removes what a user leaves behind: their drafts with files, and every
+     * message nobody else still holds. Copies other users hold stay; a sent
+     * message keeps a null sender. Runs on user deletion; call it yourself
+     * when users are deleted without model events.
+     */
+    public function forgetUser(Model|int|string $user): void
+    {
+        $id = $user instanceof Model ? $user->getKey() : $user;
 
-        DB::transaction(function () use ($id, $conversationId): void {
-            Entry::withTrashed()->where('message_id', $id)->forceDelete();
-            Recipient::withTrashed()->where('message_id', $id)->forceDelete();
-            Message::withTrashed()->whereKey($id)->forceDelete();
-            $this->dropEmptyConversation($conversationId);
-        });
+        Message::withTrashed()->whereNull('sent_at')->where('sender_id', $id)
+            ->eachById(fn (Message $draft) => $this->dropDraft($draft, $id));
 
-        $this->unread->forget($this->key($author));
-        $this->dispatch(new DraftDiscarded($id, $this->key($author)));
+        Entry::withTrashed()->where('user_id', $id)->whereNull('purged_at')
+            ->eachById(fn (Entry $entry) => $this->purge($entry));
+    }
+
+    /**
+     * Deletes messages no user holds any more and drafts whose author is gone,
+     * files included. Catches deletes that bypassed forgetUser.
+     */
+    public function pruneOrphans(): int
+    {
+        $ids = Message::withTrashed()
+            ->where(fn (Builder $query) => $query
+                ->where(fn (Builder $sent) => $sent->whereNotNull('sent_at')
+                    ->whereDoesntHave('entries', fn (Builder $entries) => $entries->withTrashed()->whereNull('purged_at')))
+                ->orWhere(fn (Builder $draft) => $draft->whereNull('sent_at')->whereNull('sender_id')))
+            ->pluck('id');
+
+        foreach ($ids as $id) {
+            $this->deleteMessage((int) $id);
+        }
+
+        return $ids->count();
     }
 
     /**
@@ -915,6 +938,25 @@ final class InboxManager
         if (! $held) {
             $this->deleteMessage($messageId);
         }
+    }
+
+    private function dropDraft(Message $draft, int|string $authorId): void
+    {
+        $id = (int) $draft->getKey();
+        $conversationId = $draft->conversation_id;
+
+        // Files first, outside any transaction; then the rows.
+        $draft->clearMediaCollection(Message::attachmentCollection());
+
+        DB::transaction(function () use ($id, $conversationId): void {
+            Entry::withTrashed()->where('message_id', $id)->forceDelete();
+            Recipient::withTrashed()->where('message_id', $id)->forceDelete();
+            Message::withTrashed()->whereKey($id)->forceDelete();
+            $this->dropEmptyConversation($conversationId);
+        });
+
+        $this->unread->forget($authorId);
+        $this->dispatch(new DraftDiscarded($id, $authorId));
     }
 
     private function deleteMessage(int $messageId): void

@@ -6,8 +6,13 @@ namespace Kurt\Modules\Inbox\Providers;
 
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Kurt\Modules\Core\Contracts\UserResolver;
 use Kurt\Modules\Core\Modules\ModuleManifest;
 use Kurt\Modules\Core\Providers\PackageServiceProvider;
+use Kurt\Modules\Inbox\Console\Commands\PruneOrphansCommand;
 use Kurt\Modules\Inbox\Console\Commands\PurgeTrashCommand;
 use Kurt\Modules\Inbox\Contracts\MessagingPolicy;
 use Kurt\Modules\Inbox\Contracts\SearchDriver;
@@ -50,7 +55,7 @@ final class InboxServiceProvider extends PackageServiceProvider
                 '2026_12_23_000005_create_inbox_labels_table',
                 '2026_12_23_000006_create_inbox_blocks_table',
             ])
-            ->hasCommands([PurgeTrashCommand::class]);
+            ->hasCommands([PurgeTrashCommand::class, PruneOrphansCommand::class]);
     }
 
     protected function moduleManifest(): ModuleManifest
@@ -107,6 +112,10 @@ final class InboxServiceProvider extends PackageServiceProvider
             }
         });
 
+        if ((bool) config('inbox.cleanup.on_user_delete', true)) {
+            $this->forgetDeletedUsers();
+        }
+
         if ((bool) config('inbox.broadcasting.enabled', false)) {
             require __DIR__.'/../../routes/channels.php';
         }
@@ -116,7 +125,25 @@ final class InboxServiceProvider extends PackageServiceProvider
                 /** @var Schedule $schedule */
                 $schedule = $this->app->make(Schedule::class);
                 $schedule->command('inbox:purge-trash')->daily();
+                $schedule->command('inbox:prune-orphans')->daily();
             });
         }
+    }
+
+    private function forgetDeletedUsers(): void
+    {
+        $class = $this->app->make(UserResolver::class)->modelClass();
+
+        if (! is_subclass_of($class, Model::class)) {
+            return;
+        }
+
+        // A soft delete keeps the account restorable, so only a real delete cleans up.
+        $event = in_array(SoftDeletes::class, class_uses_recursive($class), true) ? 'forceDeleting' : 'deleting';
+
+        $this->app->make(Dispatcher::class)->listen(
+            "eloquent.{$event}: {$class}",
+            fn (Model $user) => $this->app->make(InboxManager::class)->forgetUser($user),
+        );
     }
 }
